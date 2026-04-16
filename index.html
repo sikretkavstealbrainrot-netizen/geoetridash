@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>⚡ GEOMETRY DASH — Веб-версия</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+        }
+        
+        body {
+            background: linear-gradient(135deg, #0a0a0a, #1a1a2e);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Courier New', monospace;
+        }
+        
+        .game-container {
+            position: relative;
+        }
+        
+        canvas {
+            display: block;
+            margin: 0 auto;
+            box-shadow: 0 0 30px rgba(0, 255, 255, 0.3);
+            border-radius: 10px;
+            cursor: pointer;
+        }
+        
+        .ui {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            right: 10px;
+            display: flex;
+            justify-content: space-between;
+            color: white;
+            font-size: 18px;
+            font-weight: bold;
+            text-shadow: 2px 2px 0 #000;
+            pointer-events: none;
+        }
+        
+        .score, .best, .controls {
+            background: rgba(0, 0, 0, 0.6);
+            padding: 5px 15px;
+            border-radius: 20px;
+            backdrop-filter: blur(5px);
+        }
+        
+        .controls {
+            font-size: 12px;
+        }
+        
+        .game-over {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9);
+            padding: 30px 50px;
+            border-radius: 20px;
+            text-align: center;
+            color: white;
+            border: 2px solid #ff4444;
+            box-shadow: 0 0 50px rgba(255, 0, 0, 0.3);
+        }
+        
+        .game-over h1 {
+            color: #ff4444;
+            margin-bottom: 20px;
+            font-size: 36px;
+        }
+        
+        .game-over p {
+            margin-bottom: 20px;
+            font-size: 24px;
+        }
+        
+        .game-over button {
+            background: #ff4444;
+            color: white;
+            border: none;
+            padding: 10px 30px;
+            font-size: 18px;
+            border-radius: 30px;
+            cursor: pointer;
+            transition: 0.3s;
+        }
+        
+        .game-over button:hover {
+            background: #ff6666;
+            transform: scale(1.05);
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <canvas id="gameCanvas" width="800" height="400"></canvas>
+        <div class="ui">
+            <div class="score">🏆 СЧЁТ: <span id="score">0</span></div>
+            <div class="best">⭐ РЕКОРД: <span id="best">0</span></div>
+            <div class="controls">⚡ ПРОБЕЛ / КЛИК — ПРЫЖОК | R — РЕСТАРТ</div>
+        </div>
+        <div class="game-over" id="gameOver" style="display: none;">
+            <h1>💀 GAME OVER 💀</h1>
+            <p>Твой счёт: <span id="finalScore">0</span></p>
+            <button onclick="restartGame()">🔄 ИГРАТЬ СНОВА</button>
+        </div>
+    </div>
+
+    <script>
+        // Получаем элементы
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        const WIDTH = 800;
+        const HEIGHT = 400;
+        const GROUND_Y = HEIGHT - 50;
+        
+        // Рекорд
+        let bestScore = localStorage.getItem('gd_best') || 0;
+        document.getElementById('best').textContent = bestScore;
+        
+        // Игрок
+        const player = {
+            x: 100,
+            y: GROUND_Y - 30,
+            width: 30,
+            height: 30,
+            velY: 0,
+            isJumping: false,
+            color: '#FFD700'
+        };
+        
+        // Препятствия
+        let obstacles = [];
+        let score = 0;
+        let gameRunning = true;
+        let frame = 0;
+        let gameSpeed = 5;
+        
+        // Генерация препятствий
+        function spawnObstacle() {
+            const types = ['spike', 'block', 'moving'];
+            const type = types[Math.floor(Math.random() * types.length)];
+            obstacles.push({
+                x: WIDTH,
+                y: GROUND_Y - 25,
+                width: 25,
+                height: 25,
+                type: type,
+                color: type === 'spike' ? '#FF4444' : '#4444FF',
+                offset: 0
+            });
+        }
+        
+        // Прыжок
+        function jump() {
+            if (!player.isJumping && gameRunning) {
+                player.velY = -9;
+                player.isJumping = true;
+            }
+        }
+        
+        // Обновление игры
+        function update() {
+            if (!gameRunning) return;
+            
+            // Гравитация
+            player.velY += 0.5;
+            player.y += player.velY;
+            
+            // Земля
+            if (player.y >= GROUND_Y - player.height) {
+                player.y = GROUND_Y - player.height;
+                player.velY = 0;
+                player.isJumping = false;
+            }
+            
+            // Потолок
+            if (player.y <= 0) {
+                player.y = 0;
+                if (player.velY < 0) player.velY = 0;
+            }
+            
+            // Обновление препятствий
+            for (let i = 0; i < obstacles.length; i++) {
+                const obs = obstacles[i];
+                obs.x -= gameSpeed;
+                
+                // Движущиеся блоки
+                if (obs.type === 'moving') {
+                    obs.offset += 0.1;
+                    obs.y = GROUND_Y - 25 + Math.sin(obs.offset) * 20;
+                }
+                
+                // Проверка столкновения
+                if (player.x < obs.x + obs.width &&
+                    player.x + player.width > obs.x &&
+                    player.y < obs.y + obs.height &&
+                    player.y + player.height > obs.y) {
+                    gameRunning = false;
+                    document.getElementById('gameOver').style.display = 'block';
+                    document.getElementById('finalScore').textContent = score;
+                    
+                    if (score > bestScore) {
+                        bestScore = score;
+                        localStorage.setItem('gd_best', bestScore);
+                        document.getElementById('best').textContent = bestScore;
+                    }
+                }
+                
+                // Удаление за экраном
+                if (obs.x + obs.width < 0) {
+                    obstacles.splice(i, 1);
+                    i--;
+                    score++;
+                    document.getElementById('score').textContent = score;
+                }
+            }
+            
+            // Спавн новых препятствий
+            frame++;
+            if (frame > 60 && gameRunning) {
+                frame = 0;
+                if (Math.random() < 0.4) {
+                    spawnObstacle();
+                }
+            }
+            
+            // Увеличение сложности
+            if (gameRunning) {
+                gameSpeed = 5 + Math.floor(score / 300);
+            }
+        }
+        
+        // Отрисовка
+        function draw() {
+            // Фон
+            ctx.fillStyle = '#1a1a2e';
+            ctx.fillRect(0, 0, WIDTH, HEIGHT);
+            
+            // Облака
+            ctx.fillStyle = 'rgba(255,255,255,0.1)';
+            ctx.beginPath();
+            ctx.ellipse(100 + frame % 800, 60, 50, 30, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(400 + frame % 800, 80, 60, 35, 0, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Земля
+            ctx.fillStyle = '#2d2d44';
+            ctx.fillRect(0, GROUND_Y, WIDTH, HEIGHT - GROUND_Y);
+            
+            // Линия земли
+            ctx.fillStyle = '#FFD700';
+            ctx.fillRect(0, GROUND_Y, WIDTH, 3);
+            
+            // Блоки на земле (декор)
+            for (let i = 0; i < 10; i++) {
+                ctx.fillStyle = '#3d3d54';
+                ctx.fillRect(i * 80 + (frame % 80), GROUND_Y + 5, 40, 10);
+            }
+            
+            // Препятствия
+            for (const obs of obstacles) {
+                if (obs.type === 'spike') {
+                    ctx.fillStyle = obs.color;
+                    ctx.beginPath();
+                    ctx.moveTo(obs.x, obs.y + obs.height);
+                    ctx.lineTo(obs.x + obs.width / 2, obs.y);
+                    ctx.lineTo(obs.x + obs.width, obs.y + obs.height);
+                    ctx.fill();
+                } else {
+                    ctx.fillStyle = obs.color;
+                    ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
+                    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+                    ctx.fillRect(obs.x + 5, obs.y + 5, obs.width - 10, 5);
+                }
+            }
+            
+            // Игрок
+            ctx.fillStyle = player.color;
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+            
+            // Глаза
+            ctx.fillStyle = 'white';
+            ctx.fillRect(player.x + 20, player.y + 8, 8, 8);
+            ctx.fillRect(player.x + 5, player.y + 8, 8, 8);
+            ctx.fillStyle = 'black';
+            ctx.fillRect(player.x + 22, player.y + 10, 4, 4);
+            ctx.fillRect(player.x + 7, player.y + 10, 4, 4);
+            
+            // Блик
+            ctx.fillStyle = 'rgba(255,255,255,0.3)';
+            ctx.fillRect(player.x + 5, player.y + 3, 20, 5);
+            
+            // Счёт на экране
+            ctx.fillStyle = 'white';
+            ctx.font = 'bold 20px "Courier New"';
+            ctx.shadowBlur = 0;
+            ctx.fillText(`⚡ ${Math.floor(score)}`, WIDTH - 80, 40);
+        }
+        
+        // Рестарт
+        function restartGame() {
+            gameRunning = true;
+            obstacles = [];
+            score = 0;
+            frame = 0;
+            gameSpeed = 5;
+            player.y = GROUND_Y - player.height;
+            player.velY = 0;
+            player.isJumping = false;
+            document.getElementById('score').textContent = '0';
+            document.getElementById('gameOver').style.display = 'none';
+        }
+        
+        // Игровой цикл
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // Управление
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                e.preventDefault();
+                jump();
+            }
+            if (e.code === 'KeyR') {
+                restartGame();
+            }
+        });
+        
+        canvas.addEventListener('click', () => {
+            jump();
+        });
+        
+        // Старт
+        gameLoop();
+    </script>
+</body>
+</html>
